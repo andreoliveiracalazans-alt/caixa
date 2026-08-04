@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Livro-Caixa</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" />
+
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/prop-types@15/prop-types.min.js"></script>
+<script crossorigin src="https://unpkg.com/recharts@2/umd/Recharts.js"></script>
+<script crossorigin src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+<style>
+  * { box-sizing: border-box; }
+  html, body, #root { margin: 0; padding: 0; }
+  body { font-family: 'Inter', sans-serif; }
+  button { font-family: inherit; cursor: pointer; }
+  input, select { font-family: inherit; }
+  ::selection { background: #B8902E33; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useMemo } = React;
+const {
+  PieChart, Pie, Cell, Tooltip, ResponsiveContainer,
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Legend
+} = Recharts;
+
+const INK = "#1B2A3A";
+const PAPER = "#F6F3EC";
+const PAPER_LINE = "#DCD5C4";
+const GOLD = "#B8902E";
+const BRICK = "#9C3B3B";
+const SAGE = "#4B6358";
+
+const DEFAULT_CATEGORIES = [
+  { id: "cat-moradia", nome: "Moradia", cor: "#4B6358", orcamento: null }
+];
+
+const MESES = ["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
+
+function uid() {
+  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+}
+function monthKey(date) {
+  const d = new Date(date);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+function fmtBRL(n) {
+  return (n || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+function fmtDateInput(d) {
+  const dt = new Date(d);
+  return dt.toISOString().slice(0, 10);
+}
+
+// ---- localStorage helpers (dados ficam só no navegador do usuário) ----
+const LS_CATS = "livrocaixa_categorias";
+const LS_LANS = "livrocaixa_lancamentos";
+
+function loadLS(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+function saveLS(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {
+    console.error("Erro ao salvar localmente:", e);
+  }
+}
+
+// ---- Ícones (SVG inline, sem dependência externa) ----
+const Icon = ({ path, size = 15, ...props }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    {path}
+  </svg>
+);
+const IconPlus = (p) => <Icon {...p} path={<><path d="M12 5v14M5 12h14"/></>} />;
+const IconUp = (p) => <Icon {...p} path={<><path d="M23 6l-9.5 9.5-5-5L1 18"/><path d="M17 6h6v6"/></>} />;
+const IconDown = (p) => <Icon {...p} path={<><path d="M23 18l-9.5-9.5-5 5L1 6"/><path d="M17 18h6v-6"/></>} />;
+const IconRepeat = (p) => <Icon {...p} path={<><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/></>} />;
+const IconPaperclip = (p) => <Icon {...p} path={<path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/>} />;
+const IconDownload = (p) => <Icon {...p} path={<><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></>} />;
+const IconUpload = (p) => <Icon {...p} path={<><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></>} />;
+const IconAlert = (p) => <Icon {...p} path={<><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><path d="M12 9v4M12 17h.01"/></>} />;
+const IconLeft = (p) => <Icon {...p} path={<path d="M15 18l-6-6 6-6"/>} />;
+const IconRight = (p) => <Icon {...p} path={<path d="M9 18l6-6-6-6"/>} />;
+const IconTrash = (p) => <Icon {...p} path={<><path d="M3 6h18"/><path d="M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></>} />;
+const IconX = (p) => <Icon {...p} path={<><path d="M18 6L6 18M6 6l12 12"/></>} />;
+
+function Stamp({ positivo }) {
+  return (
+    <div style={{
+      border: `2px solid ${positivo ? SAGE : BRICK}`,
+      color: positivo ? SAGE : BRICK,
+      transform: "rotate(-6deg)",
+      fontFamily: "'IBM Plex Mono', monospace",
+      fontWeight: 600, letterSpacing: "0.14em", fontSize: 11,
+      padding: "5px 10px", borderRadius: 3, opacity: 0.85, whiteSpace: "nowrap",
+    }}>
+      {positivo ? "SALDO POSITIVO" : "SALDO NEGATIVO"}
+    </div>
+  );
+}
+
+function App() {
+  const [categorias, setCategorias] = useState(() => {
+    const c = loadLS(LS_CATS, DEFAULT_CATEGORIES);
+    return c && c.length ? c : DEFAULT_CATEGORIES;
+  });
+  const [lancamentos, setLancamentos] = useState(() => loadLS(LS_LANS, []));
+  const [tab, setTab] = useState("lancamentos");
+  const [cursor, setCursor] = useState(() => new Date());
+  const [showForm, setShowForm] = useState(false);
+  const [showCatForm, setShowCatForm] = useState(false);
+  const [editingCatId, setEditingCatId] = useState(null);
+  const [importMsg, setImportMsg] = useState("");
+
+  useEffect(() => { saveLS(LS_CATS, categorias); }, [categorias]);
+  useEffect(() => { saveLS(LS_LANS, lancamentos); }, [lancamentos]);
+
+  const currentMK = monthKey(cursor);
+
+  const entriesThisMonth = useMemo(
+    () => lancamentos.filter((l) => monthKey(l.data) === currentMK),
+    [lancamentos, currentMK]
+  );
+
+  const totalEntradas = useMemo(
+    () => entriesThisMonth.filter(l => l.tipo === "entrada").reduce((s, l) => s + Number(l.valor), 0),
+    [entriesThisMonth]
+  );
+  const totalSaidas = useMemo(
+    () => entriesThisMonth.filter(l => l.tipo === "saida").reduce((s, l) => s + Number(l.valor), 0),
+    [entriesThisMonth]
+  );
+  const saldo = totalEntradas - totalSaidas;
+
+  const catMap = useMemo(() => {
+    const m = {};
+    categorias.forEach(c => { m[c.id] = c; });
+    return m;
+  }, [categorias]);
+
+  const gastoPorCategoria = useMemo(() => {
+    const m = {};
+    entriesThisMonth.filter(l => l.tipo === "saida").forEach(l => {
+      m[l.categoriaId] = (m[l.categoriaId] || 0) + Number(l.valor);
+    });
+    return Object.entries(m).map(([catId, valor]) => ({
+      name: catMap[catId]?.nome || "Sem categoria",
+      value: valor,
+      color: catMap[catId]?.cor || "#999",
+      catId
+    }));
+  }, [entriesThisMonth, catMap]);
+
+  const last6Months = useMemo(() => {
+    const out = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(cursor.getFullYear(), cursor.getMonth() - i, 1);
+      const mk = monthKey(d);
+      const items = lancamentos.filter(l => monthKey(l.data) === mk);
+      const ent = items.filter(l => l.tipo === "entrada").reduce((s, l) => s + Number(l.valor), 0);
+      const sai = items.filter(l => l.tipo === "saida").reduce((s, l) => s + Number(l.valor), 0);
+      out.push({ label: `${MESES[d.getMonth()]}/${String(d.getFullYear()).slice(2)}`, Entradas: ent, "Saídas": sai });
+    }
+    return out;
+  }, [lancamentos, cursor]);
+
+  const fixedCategoriesOver = useMemo(() => {
+    return categorias
+      .filter(c => c.orcamento)
+      .map(c => {
+        const gasto = gastoPorCategoria.find(g => g.catId === c.id)?.value || 0;
+        return { ...c, gasto, over: gasto > c.orcamento };
+      })
+      .filter(c => c.over);
+  }, [categorias, gastoPorCategoria]);
+
+  function addLancamento(entry) {
+    setLancamentos(prev => [...prev, { id: uid(), ...entry }]);
+    setShowForm(false);
+  }
+  function removeLancamento(id) {
+    setLancamentos(prev => prev.filter(l => l.id !== id));
+  }
+
+  function gerarFixasDoMes() {
+    const prevDate = new Date(cursor.getFullYear(), cursor.getMonth() - 1, 1);
+    const prevMK = monthKey(prevDate);
+    const fixasAnteriores = lancamentos.filter(l => l.fixo && monthKey(l.data) === prevMK);
+    const jaTem = new Set(entriesThisMonth.filter(l => l.fixo).map(l => l.descricao + "|" + l.categoriaId));
+    const novos = fixasAnteriores
+      .filter(l => !jaTem.has(l.descricao + "|" + l.categoriaId))
+      .map(l => ({
+        ...l, id: uid(),
+        data: fmtDateInput(new Date(cursor.getFullYear(), cursor.getMonth(), new Date(l.data).getDate())),
+        comprovante: null,
+      }));
+    if (novos.length) setLancamentos(prev => [...prev, ...novos]);
+  }
+
+  function exportarCSV() {
+    const header = "id,tipo,descricao,valor,data,categoria,fixo\n";
+    const rows = lancamentos.map(l =>
+      `${l.id},${l.tipo},"${(l.descricao||"").replace(/"/g,'""')}",${l.valor},${l.data},"${(catMap[l.categoriaId]?.nome||"").replace(/"/g,'""')}",${l.fixo ? "sim" : "nao"}`
+    ).join("\n");
+    const blob = new Blob([header + rows], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `livro-caixa-backup-${new Date().toISOString().slice(0,10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function parseCSVLine(line) {
+    const out = [];
+    let cur = "", inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQuotes) {
+        if (ch === '"' && line[i+1] === '"') { cur += '"'; i++; }
+        else if (ch === '"') { inQuotes = false; }
+        else { cur += ch; }
+      } else {
+        if (ch === '"') inQuotes = true;
+        else if (ch === ',') { out.push(cur); cur = ""; }
+        else cur += ch;
+      }
+    }
+    out.push(cur);
+    return out;
+  }
+
+  function importarCSV(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const text = reader.result;
+        const lines = text.split(/\r?\n/).filter(l => l.trim().length);
+        lines.shift(); // header
+        let catsAtuais = [...categorias];
+        const novosLancamentos = lines.map(line => {
+          const [id, tipo, descricao, valor, data, categoriaNome, fixo] = parseCSVLine(line);
+          let cat = catsAtuais.find(c => c.nome === categoriaNome);
+          if (!cat && categoriaNome) {
+            cat = { id: uid(), nome: categoriaNome, cor: "#8A8577", orcamento: null };
+            catsAtuais.push(cat);
+          }
+          return {
+            id: id || uid(),
+            tipo: tipo === "entrada" ? "entrada" : "saida",
+            descricao, valor: parseFloat(valor) || 0, data,
+            categoriaId: cat ? cat.id : null,
+            fixo: fixo === "sim",
+            comprovante: null,
+          };
+        });
+        setCategorias(catsAtuais);
+        setLancamentos(prev => {
+          const idsExistentes = new Set(prev.map(l => l.id));
+          const semDuplicar = novosLancamentos.filter(l => !idsExistentes.has(l.id));
+          return [...prev, ...semDuplicar];
+        });
+        setImportMsg(`${novosLancamentos.length} lançamentos importados do backup.`);
+        setTimeout(() => setImportMsg(""), 4000);
+      } catch (err) {
+        setImportMsg("Não foi possível ler esse CSV.");
+        setTimeout(() => setImportMsg(""), 4000);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  }
+
+  function addCategoria(cat) {
+    if (editingCatId) {
+      setCategorias(prev => prev.map(c => c.id === editingCatId ? { ...c, ...cat } : c));
+    } else {
+      setCategorias(prev => [...prev, { id: uid(), ...cat }]);
+    }
+    setEditingCatId(null);
+    setShowCatForm(false);
+  }
+  function removeCategoria(id) {
+    setCategorias(prev => prev.filter(c => c.id !== id));
+  }
+
+  return (
+    <div style={{ fontFamily: "'Inter', sans-serif", background: PAPER, minHeight: "100vh", color: INK, paddingBottom: 48 }}>
+      <div style={{ background: INK, color: PAPER, padding: "28px 24px 24px", borderBottom: `4px solid ${GOLD}` }}>
+        <div style={{ maxWidth: 880, margin: "0 auto" }}>
+          <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
+            <div style={{ fontFamily: "'Fraunces', serif", fontSize: 26, fontWeight: 600 }}>Livro-Caixa</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <button onClick={() => setCursor(new Date(cursor.getFullYear(), cursor.getMonth() - 1, 1))}
+                style={{ background: "none", border: `1px solid ${PAPER_LINE}55`, color: PAPER, borderRadius: 4, padding: 6 }}>
+                <IconLeft size={16} />
+              </button>
+              <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 14, minWidth: 130, textAlign: "center" }}>
+                {MESES[cursor.getMonth()]} / {cursor.getFullYear()}
+              </div>
+              <button onClick={() => setCursor(new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1))}
+                style={{ background: "none", border: `1px solid ${PAPER_LINE}55`, color: PAPER, borderRadius: 4, padding: 6 }}>
+                <IconRight size={16} />
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 18, marginTop: 22 }}>
+            <div>
+              <div style={{ fontSize: 11, letterSpacing: "0.12em", opacity: 0.65, textTransform: "uppercase" }}>Entradas</div>
+              <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 22, color: "#9FCBA8", marginTop: 4 }}>{fmtBRL(totalEntradas)}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: 11, letterSpacing: "0.12em", opacity: 0.65, textTransform: "uppercase" }}>Saídas</div>
+              <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 22, color: "#E29B9B", marginTop: 4 }}>{fmtBRL(totalSaidas)}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: 11, letterSpacing: "0.12em", opacity: 0.65, textTransform: "uppercase" }}>Saldo do mês</div>
+              <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 4 }}>
+                <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 22 }}>{fmtBRL(saldo)}</div>
+                <Stamp positivo={saldo >= 0} />
+              </div>
+            </div>
+          </div>
+
+          {fixedCategoriesOver.length > 0 && (
+            <div style={{ marginTop: 16, display: "flex", gap: 10, flexWrap: "wrap" }}>
+              {fixedCategoriesOver.map(c => (
+                <div key={c.id} style={{ display: "flex", gap: 6, alignItems: "center", background: "#3A2222", border: `1px solid ${BRICK}`, borderRadius: 4, padding: "5px 10px", fontSize: 12 }}>
+                  <IconAlert size={13} color="#E29B9B" />
+                  <span>{c.nome} estourou o orçamento ({fmtBRL(c.gasto)} / {fmtBRL(c.orcamento)})</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div style={{ maxWidth: 880, margin: "0 auto", padding: "0 24px" }}>
+        <div style={{ display: "flex", gap: 4, marginTop: 20, borderBottom: `1px solid ${PAPER_LINE}` }}>
+          {[
+            { id: "lancamentos", label: "Lançamentos" },
+            { id: "categorias", label: "Categorias" },
+            { id: "relatorios", label: "Relatórios" },
+          ].map(t => (
+            <button key={t.id} onClick={() => setTab(t.id)} style={{
+              background: "none", border: "none", padding: "10px 16px", fontSize: 14, fontWeight: 500,
+              color: tab === t.id ? INK : "#8A8577",
+              borderBottom: tab === t.id ? `2px solid ${GOLD}` : "2px solid transparent", marginBottom: -1,
+            }}>{t.label}</button>
+          ))}
+        </div>
+
+        {tab === "lancamentos" && (
+          <div style={{ marginTop: 20 }}>
+            <div style={{ display: "flex", gap: 10, marginBottom: 16, flexWrap: "wrap" }}>
+              <button onClick={() => setShowForm(true)} style={btnPrimary}><IconPlus size={15} /> Novo lançamento</button>
+              <button onClick={gerarFixasDoMes} style={btnGhost}><IconRepeat size={15} /> Gerar despesas fixas do mês</button>
+              <button onClick={exportarCSV} style={btnGhost}><IconDownload size={15} /> Exportar backup CSV</button>
+              <button onClick={() => document.getElementById("import-csv").click()} style={btnGhost}><IconUpload size={15} /> Importar backup CSV</button>
+              <input id="import-csv" type="file" accept=".csv" onChange={importarCSV} style={{ display: "none" }} />
+            </div>
+            {importMsg && <div style={{ fontSize: 12, color: SAGE, marginBottom: 12 }}>{importMsg}</div>}
+
+            {entriesThisMonth.length === 0 && (
+              <div style={{ padding: 32, textAlign: "center", color: "#8A8577", border: `1px dashed ${PAPER_LINE}`, borderRadius: 6 }}>
+                Nenhum lançamento neste mês ainda. Adicione o primeiro.
+              </div>
+            )}
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {entriesThisMonth.slice().sort((a, b) => new Date(b.data) - new Date(a.data)).map(l => (
+                <div key={l.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "#fff", border: `1px solid ${PAPER_LINE}`, borderRadius: 6, padding: "12px 14px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                    <div style={{ width: 8, height: 8, borderRadius: "50%", background: catMap[l.categoriaId]?.cor || "#999" }} />
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 500 }}>{l.descricao}</div>
+                      <div style={{ fontSize: 12, color: "#8A8577", display: "flex", gap: 8, alignItems: "center" }}>
+                        <span>{catMap[l.categoriaId]?.nome || "Sem categoria"}</span>
+                        <span>·</span>
+                        <span>{new Date(l.data).toLocaleDateString("pt-BR")}</span>
+                        {l.fixo && <><span>·</span><IconRepeat size={11} /></>}
+                        {l.comprovante && <><span>·</span><IconPaperclip size={11} /></>}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                    <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 15, color: l.tipo === "entrada" ? SAGE : BRICK }}>
+                      {l.tipo === "entrada" ? "+ " : "− "}{fmtBRL(l.valor)}
+                    </div>
+                    <button onClick={() => removeLancamento(l.id)} style={{ background: "none", border: "none", color: "#B7B2A3" }}><IconTrash size={15} /></button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === "categorias" && (
+          <div style={{ marginTop: 20 }}>
+            <button onClick={() => { setEditingCatId(null); setShowCatForm(true); }} style={btnPrimary}><IconPlus size={15} /> Nova categoria</button>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 16 }}>
+              {categorias.map(c => (
+                <div key={c.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "#fff", border: `1px solid ${PAPER_LINE}`, borderRadius: 6, padding: "12px 14px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <div style={{ width: 14, height: 14, borderRadius: 4, background: c.cor }} />
+                    <span style={{ fontSize: 14, fontWeight: 500 }}>{c.nome}</span>
+                    {c.orcamento && <span style={{ fontSize: 12, color: "#8A8577" }}>orçamento {fmtBRL(c.orcamento)}</span>}
+                  </div>
+                  <div style={{ display: "flex", gap: 10 }}>
+                    <button onClick={() => { setEditingCatId(c.id); setShowCatForm(true); }} style={{ background: "none", border: "none", color: "#8A8577", fontSize: 13 }}>editar</button>
+                    <button onClick={() => removeCategoria(c.id)} style={{ background: "none", border: "none", color: "#B7B2A3" }}><IconTrash size={15} /></button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === "relatorios" && (
+          <div style={{ marginTop: 20, display: "flex", flexDirection: "column", gap: 32 }}>
+            <div>
+              <div style={{ fontFamily: "'Fraunces', serif", fontSize: 17, marginBottom: 12 }}>Saídas por categoria — {MESES[cursor.getMonth()]}/{cursor.getFullYear()}</div>
+              {gastoPorCategoria.length === 0 ? (
+                <div style={{ color: "#8A8577", fontSize: 13 }}>Sem saídas registradas neste mês.</div>
+              ) : (
+                <div style={{ height: 260 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie data={gastoPorCategoria} dataKey="value" nameKey="name" innerRadius={55} outerRadius={90} paddingAngle={2}>
+                        {gastoPorCategoria.map((entry, i) => <Cell key={i} fill={entry.color} />)}
+                      </Pie>
+                      <Tooltip formatter={(v) => fmtBRL(v)} />
+                      <Legend />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
+            <div>
+              <div style={{ fontFamily: "'Fraunces', serif", fontSize: 17, marginBottom: 12 }}>Comparativo — últimos 6 meses</div>
+              <div style={{ height: 260 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={last6Months}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={PAPER_LINE} />
+                    <XAxis dataKey="label" fontSize={12} />
+                    <YAxis fontSize={12} />
+                    <Tooltip formatter={(v) => fmtBRL(v)} />
+                    <Legend />
+                    <Bar dataKey="Entradas" fill={SAGE} radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="Saídas" fill={BRICK} radius={[3, 3, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {showForm && (
+        <LancamentoForm
+          categorias={categorias}
+          defaultDate={fmtDateInput(cursor.getFullYear() === new Date().getFullYear() && cursor.getMonth() === new Date().getMonth() ? new Date() : new Date(cursor.getFullYear(), cursor.getMonth(), 1))}
+          onCancel={() => setShowForm(false)}
+          onSave={addLancamento}
+        />
+      )}
+      {showCatForm && (
+        <CategoriaForm
+          initial={editingCatId ? categorias.find(c => c.id === editingCatId) : null}
+          onCancel={() => { setShowCatForm(false); setEditingCatId(null); }}
+          onSave={addCategoria}
+        />
+      )}
+    </div>
+  );
+}
+
+const btnPrimary = { display: "flex", alignItems: "center", gap: 6, background: INK, color: PAPER, border: "none", borderRadius: 5, padding: "9px 14px", fontSize: 13, fontWeight: 500 };
+const btnGhost = { display: "flex", alignItems: "center", gap: 6, background: "none", color: INK, border: `1px solid ${PAPER_LINE}`, borderRadius: 5, padding: "9px 14px", fontSize: 13, fontWeight: 500 };
+
+function Modal({ children, onCancel }) {
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "#1B2A3AAA", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50, padding: 16 }} onClick={onCancel}>
+      <div onClick={e => e.stopPropagation()} style={{ background: "#fff", borderRadius: 8, padding: 24, width: "100%", maxWidth: 420, maxHeight: "90vh", overflowY: "auto" }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function LancamentoForm({ categorias, defaultDate, onCancel, onSave }) {
+  const [tipo, setTipo] = useState("saida");
+  const [descricao, setDescricao] = useState("");
+  const [valor, setValor] = useState("");
+  const [data, setData] = useState(defaultDate);
+  const [categoriaId, setCategoriaId] = useState(categorias[0]?.id || "");
+  const [fixo, setFixo] = useState(false);
+  const [comprovante, setComprovante] = useState(null);
+
+  function handleFile(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => setComprovante(reader.result);
+    reader.readAsDataURL(file);
+  }
+  function submit() {
+    if (!descricao || !valor || !categoriaId) return;
+    onSave({ tipo, descricao, valor: parseFloat(valor), data, categoriaId, fixo, comprovante });
+  }
+
+  return (
+    <Modal onCancel={onCancel}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
+        <div style={{ fontFamily: "'Fraunces', serif", fontSize: 18 }}>Novo lançamento</div>
+        <button onClick={onCancel} style={{ background: "none", border: "none" }}><IconX size={18} /></button>
+      </div>
+      <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+        <button onClick={() => setTipo("entrada")} style={{ flex: 1, padding: "8px 0", borderRadius: 5, border: `1px solid ${tipo === "entrada" ? SAGE : PAPER_LINE}`, background: tipo === "entrada" ? `${SAGE}18` : "none", color: tipo === "entrada" ? SAGE : INK, fontSize: 13, fontWeight: 500 }}>
+          <IconUp size={14} style={{ verticalAlign: "-2px", marginRight: 4 }} />Entrada
+        </button>
+        <button onClick={() => setTipo("saida")} style={{ flex: 1, padding: "8px 0", borderRadius: 5, border: `1px solid ${tipo === "saida" ? BRICK : PAPER_LINE}`, background: tipo === "saida" ? `${BRICK}18` : "none", color: tipo === "saida" ? BRICK : INK, fontSize: 13, fontWeight: 500 }}>
+          <IconDown size={14} style={{ verticalAlign: "-2px", marginRight: 4 }} />Saída
+        </button>
+      </div>
+      <Field label="Descrição"><input value={descricao} onChange={e => setDescricao(e.target.value)} placeholder="Ex: Conta de luz" style={inputStyle} /></Field>
+      <Field label="Valor (R$)"><input type="number" step="0.01" value={valor} onChange={e => setValor(e.target.value)} placeholder="0,00" style={inputStyle} /></Field>
+      <Field label="Data"><input type="date" value={data} onChange={e => setData(e.target.value)} style={inputStyle} /></Field>
+      <Field label="Categoria">
+        <select value={categoriaId} onChange={e => setCategoriaId(e.target.value)} style={inputStyle}>
+          {categorias.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
+        </select>
+      </Field>
+      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, margin: "10px 0" }}>
+        <input type="checkbox" checked={fixo} onChange={e => setFixo(e.target.checked)} />
+        É uma despesa/entrada fixa (recorrente todo mês)
+      </label>
+      <div style={{ marginBottom: 16 }}>
+        <button onClick={() => document.getElementById("file-comp").click()} style={{ ...btnGhost, fontSize: 12 }}>
+          <IconPaperclip size={13} /> {comprovante ? "Trocar comprovante" : "Anexar comprovante"}
+        </button>
+        <input id="file-comp" type="file" accept="image/*" onChange={handleFile} style={{ display: "none" }} />
+        {comprovante && <img src={comprovante} alt="comprovante" style={{ marginTop: 8, maxHeight: 80, borderRadius: 4 }} />}
+      </div>
+      <button onClick={submit} style={{ ...btnPrimary, width: "100%", justifyContent: "center", padding: "10px 0" }}>Salvar lançamento</button>
+    </Modal>
+  );
+}
+
+function CategoriaForm({ initial, onCancel, onSave }) {
+  const [nome, setNome] = useState(initial?.nome || "");
+  const [cor, setCor] = useState(initial?.cor || "#4B6358");
+  const [orcamento, setOrcamento] = useState(initial?.orcamento || "");
+  function submit() {
+    if (!nome) return;
+    onSave({ nome, cor, orcamento: orcamento ? parseFloat(orcamento) : null });
+  }
+  return (
+    <Modal onCancel={onCancel}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
+        <div style={{ fontFamily: "'Fraunces', serif", fontSize: 18 }}>{initial ? "Editar categoria" : "Nova categoria"}</div>
+        <button onClick={onCancel} style={{ background: "none", border: "none" }}><IconX size={18} /></button>
+      </div>
+      <Field label="Nome"><input value={nome} onChange={e => setNome(e.target.value)} placeholder="Ex: Carro" style={inputStyle} /></Field>
+      <Field label="Cor"><input type="color" value={cor} onChange={e => setCor(e.target.value)} style={{ ...inputStyle, height: 40, padding: 4 }} /></Field>
+      <Field label="Orçamento mensal (opcional)"><input type="number" step="0.01" value={orcamento} onChange={e => setOrcamento(e.target.value)} placeholder="Ex: 300" style={inputStyle} /></Field>
+      <button onClick={submit} style={{ ...btnPrimary, width: "100%", justifyContent: "center", padding: "10px 0", marginTop: 6 }}>Salvar categoria</button>
+    </Modal>
+  );
+}
+
+function Field({ label, children }) {
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <div style={{ fontSize: 12, color: "#8A8577", marginBottom: 5 }}>{label}</div>
+      {children}
+    </div>
+  );
+}
+
+const inputStyle = { width: "100%", padding: "9px 10px", borderRadius: 5, border: `1px solid ${PAPER_LINE}`, fontSize: 14, color: INK, background: "#FCFBF8" };
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<App />);
+</script>
+</body>
+</html>
